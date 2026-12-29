@@ -1,6 +1,6 @@
 package net.knightffa.phone;
 
-import com.destroystokyo.paper.event.player.PlayerStopSpectatingEntityEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import de.maxhenkel.voicechat.api.BukkitVoicechatService;
 import de.maxhenkel.voicechat.api.Group;
 import de.maxhenkel.voicechat.api.VoicechatApi;
@@ -11,6 +11,9 @@ import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import org.bukkit.Location;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,8 +22,6 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.GameMode;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.OfflinePlayer;
@@ -86,7 +87,7 @@ VoicechatPlugin {
                 stopRing(id);
                 return;
             }
-            target.playSound(target.getLocation(), "knightphone:ring", SoundCategory.PLAYERS, 1.0f, 1.0f);
+            if (!silent.contains(id)) target.playSound(target.getLocation(), "knightphone:ring", SoundCategory.PLAYERS, 1.0f, 1.0f);
         }, 0L, 40L));
     }
 
@@ -197,6 +198,10 @@ VoicechatPlugin {
             return;
         }
         e.setCancelled(true);
+        if (this.ringing.containsKey(e.getPlayer().getUniqueId())) {
+            this.accept(e.getPlayer());
+            return;
+        }
         this.open(e.getPlayer());
     }
 
@@ -209,79 +214,177 @@ VoicechatPlugin {
         return i;
     }
 
+    private final Set<UUID> silent = new HashSet<UUID>();
+
+    private static String shift(int px) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 8; i >= 0; i--) {
+            while (px >= (1 << i)) {
+                b.append((char) (0xF800 + i));
+                px -= 1 << i;
+            }
+        }
+        return b.toString();
+    }
+
+    private static int width(String s) {
+        int w = 0;
+        for (char c : s.toCharArray()) {
+            w += c == 'i' ? 2 : c == 'l' ? 3 : c == 't' || c == 'I' ? 4 : c == 'f' || c == 'k' ? 5 : 6;
+        }
+        return w;
+    }
+
+    private static Component screen(String glyph) {
+        return Component.text("\uF803" + glyph).font(Key.key("knightphone", "gui")).color(NamedTextColor.WHITE);
+    }
+
+    private void fill(Menu menu, int slot, int columns, int rows, String name) {
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                menu.inv.setItem(slot + r * 9 + c, this.button("blank", name));
+            }
+        }
+    }
+
     private void open(Player p) {
         Menu menu = new Menu();
-        menu.inv = Bukkit.createInventory(menu, 54, Component.text("\uF801\uE000").font(Key.key("knightphone", "gui")).color(NamedTextColor.WHITE));
         if (this.calls.containsKey(p.getUniqueId())) {
+            menu.screen = 2;
+            menu.inv = Bukkit.createInventory(menu, 54, screen("\uE002"));
             menu.inv.setItem(20, this.button("cam", "\u00a7bCamera"));
             menu.inv.setItem(24, this.button("end", "\u00a7cHang up"));
-        } else if (this.ringing.containsKey(p.getUniqueId())) {
-            menu.inv.setItem(20, this.button("call", "\u00a7aAccept"));
-            menu.inv.setItem(24, this.button("end", "\u00a7cDecline"));
         } else {
-            int slot = 0;
-            for (Player o : Bukkit.getOnlinePlayers()) {
-                if (o.equals(p) || !p.canSee(o) || slot >= 54) continue;
-                ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-                SkullMeta m = (SkullMeta)head.getItemMeta();
-                m.setOwningPlayer((OfflinePlayer)o);
-                m.setDisplayName("\u00a7aCall " + o.getName());
-                head.setItemMeta((ItemMeta)m);
-                menu.heads.put(slot, o.getUniqueId());
-                menu.inv.setItem(slot++, head);
+            menu.screen = 0;
+            menu.inv = Bukkit.createInventory(menu, 54, screen("\uE000"));
+            this.fill(menu, 1, 2, 2, "\u00a7aPhone");
+            this.fill(menu, 6, 2, 2, "\u00a7bCamera");
+            this.fill(menu, 28, 2, 2, "\u00a76Map");
+            this.fill(menu, 33, 2, 2, this.silent.contains(p.getUniqueId()) ? "\u00a7dSilent: ON" : "\u00a7dSilent: OFF");
+        }
+        p.openInventory(menu.inv);
+    }
+
+    private void contacts(Player p, int page) {
+        List<Player> list = new ArrayList<Player>();
+        for (Player o : Bukkit.getOnlinePlayers()) {
+            if (!o.equals(p) && p.canSee(o)) {
+                list.add(o);
             }
+        }
+        int last = Math.max(0, (list.size() - 1) / 5);
+        page = Math.max(0, Math.min(page, last));
+        Component title = screen("\uE001");
+        int cursor = 177;
+        List<Player> shown = list.subList(page * 5, Math.min(list.size(), page * 5 + 5));
+        for (int i = 0; i < shown.size(); i++) {
+            String name = shown.get(i).getName();
+            title = title.append(Component.text(shift(cursor - 30)).font(Key.key("knightphone", "gui")))
+                    .append(Component.text(name).font(Key.key("knightphone", "row" + (i + 1))).color(NamedTextColor.WHITE));
+            cursor = 30 + width(name);
+        }
+        Menu menu = new Menu();
+        menu.screen = 1;
+        menu.page = page;
+        menu.inv = Bukkit.createInventory(menu, 54, Component.empty().append(title));
+        for (int i = 0; i < shown.size(); i++) {
+            Player o = shown.get(i);
+            int slot = (i + 1) * 9;
+            this.fill(menu, slot, 9, 1, "\u00a7aCall " + o.getName());
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            SkullMeta m = (SkullMeta) head.getItemMeta();
+            m.setOwningPlayer(o);
+            m.setDisplayName("\u00a7aCall " + o.getName());
+            head.setItemMeta(m);
+            menu.inv.setItem(slot, head);
+            for (int c = 0; c < 9; c++) {
+                menu.heads.put(slot + c, o.getUniqueId());
+            }
+        }
+        this.fill(menu, 0, 1, 1, page > 0 ? "\u00a7fPrevious page" : "\u00a7fBack");
+        if (page < last) {
+            this.fill(menu, 8, 1, 1, "\u00a7fNext page");
         }
         p.openInventory(menu.inv);
     }
 
     @EventHandler
     public void click(InventoryClickEvent e) {
-        Player o;
-        InventoryHolder inventoryHolder = e.getView().getTopInventory().getHolder();
-        if (!(inventoryHolder instanceof Menu)) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Menu)) {
             return;
         }
-        Menu menu = (Menu)inventoryHolder;
+        Menu menu = (Menu) e.getView().getTopInventory().getHolder();
         e.setCancelled(true);
         if (e.getClickedInventory() != menu.inv) {
             return;
         }
-        Player p = (Player)e.getWhoClicked();
-        UUID partner = this.calls.get(p.getUniqueId());
-        if (partner != null) {
-            if (e.getSlot() == 24) {
+        Player p = (Player) e.getWhoClicked();
+        int slot = e.getSlot();
+        int row = slot / 9;
+        int col = slot % 9;
+        Bukkit.getScheduler().runTask(this, () -> this.press(p, menu, slot, row, col));
+    }
+
+    private void press(Player p, Menu menu, int slot, int row, int col) {
+        if (p.getOpenInventory().getTopInventory().getHolder() != menu) {
+            return;
+        }
+        UUID id = p.getUniqueId();
+        UUID partner = this.calls.get(id);
+        if (menu.screen == 2) {
+            if (partner == null) {
                 p.closeInventory();
-                this.hangup(p.getUniqueId());
-            }
-            if (e.getSlot() == 20) {
+            } else if (slot == 24) {
                 p.closeInventory();
-                Player o2 = Bukkit.getPlayer((UUID)partner);
-                if (o2 == null) {
-                    return;
+                this.hangup(id);
+            } else if (slot == 20) {
+                p.closeInventory();
+                Player other = Bukkit.getPlayer(partner);
+                if (other != null) {
+                    this.camAsk.put(partner, id);
+                    this.ask(other, p.getName() + " wants to see your camera.", "/phone camaccept", null);
                 }
-                this.camAsk.put(o2.getUniqueId(), p.getUniqueId());
-                this.ask(o2, p.getName() + " wants to see your camera.", "/phone camaccept", null);
             }
-            return;
+        } else if (menu.screen == 0) {
+            boolean left = col == 1 || col == 2;
+            boolean right = col == 6 || col == 7;
+            boolean top = row <= 1;
+            boolean bottom = row == 3 || row == 4;
+            if (left && top) {
+                this.contacts(p, 0);
+            } else if (right && top) {
+                this.msg(p, "Call someone first to use the camera.");
+            } else if (left && bottom) {
+                Location at = p.getLocation();
+                this.msg(p, "You are at X " + at.getBlockX() + "  Y " + at.getBlockY() + "  Z " + at.getBlockZ());
+            } else if (right && bottom) {
+                if (!this.silent.remove(id)) {
+                    this.silent.add(id);
+                }
+                this.open(p);
+            }
+        } else {
+            if (slot == 0) {
+                if (menu.page > 0) {
+                    this.contacts(p, menu.page - 1);
+                } else {
+                    this.open(p);
+                }
+            } else if (slot == 8) {
+                this.contacts(p, menu.page + 1);
+            } else if (menu.heads.containsKey(slot)) {
+                this.call(p, menu.heads.get(slot));
+            }
         }
-        if (this.ringing.containsKey(p.getUniqueId())) {
-            if (e.getSlot() == 20) {
-                p.closeInventory();
-                this.accept(p);
-            }
-            if (e.getSlot() == 24) {
-                p.closeInventory();
-                p.performCommand("phone deny");
-            }
-            return;
-        }
-        UUID id = menu.heads.get(e.getSlot());
-        Player player = o = id == null ? null : Bukkit.getPlayer((UUID)id);
+    }
+
+    private void call(Player p, UUID id) {
+        Player o = Bukkit.getPlayer(id);
         if (o == null) {
             return;
         }
         p.closeInventory();
-        if (this.calls.containsKey(id) || this.ringing.containsKey(id)) {
+        if (this.calls.containsKey(id) || this.ringing.containsKey(id) || this.calls.containsKey(p.getUniqueId())) {
             this.msg(p, "Line is busy.");
             return;
         }
@@ -342,36 +445,55 @@ VoicechatPlugin {
         }
     }
 
-    private void startCam(Player target) {
-        Player v;
-        UUID vid = this.camAsk.remove(target.getUniqueId());
-        Player player = v = vid == null ? null : Bukkit.getPlayer((UUID)vid);
-        if (v == null || !target.getUniqueId().equals(this.calls.get(vid)) || this.cams.containsKey(vid)) {
-            return;
+    private boolean lookThrough(Player viewer, Player target) {
+        try {
+            Object entity = target.getClass().getMethod("getHandle").invoke(target);
+            Object packet = Class.forName("net.minecraft.network.protocol.game.ClientboundSetCameraPacket")
+                    .getConstructor(Class.forName("net.minecraft.world.entity.Entity")).newInstance(entity);
+            Object handle = viewer.getClass().getMethod("getHandle").invoke(viewer);
+            Object connection = handle.getClass().getField("connection").get(handle);
+            connection.getClass().getMethod("send", Class.forName("net.minecraft.network.protocol.Packet"))
+                    .invoke(connection, packet);
+            return true;
+        } catch (ReflectiveOperationException ex) {
+            getLogger().warning("Camera failed: " + ex);
+            return false;
         }
-        if (this.cams.containsKey(target.getUniqueId())) {
+    }
+
+    private void startCam(Player target) {
+        UUID vid = this.camAsk.remove(target.getUniqueId());
+        Player v = vid == null ? null : Bukkit.getPlayer(vid);
+        if (v == null || !target.getUniqueId().equals(this.calls.get(vid)) || this.cams.containsKey(vid)) {
             return;
         }
         if (System.currentTimeMillis() - this.hurt.getOrDefault(vid, 0L) < 15000L) {
             this.msg(v, "No camera during combat.");
             return;
         }
-        this.cams.put(vid, new Cam(target.getUniqueId(), v.getLocation(), v.getGameMode()));
-        v.setGameMode(GameMode.SPECTATOR);
-        v.teleport(target.getLocation());
-        v.setSpectatorTarget((Entity)target);
-        this.msg(v, "Camera on. Press SNEAK to exit.");
+        if (!v.getWorld().equals(target.getWorld()) || v.getLocation().distanceSquared(target.getLocation()) > 48 * 48) {
+            this.msg(v, "Too far for the camera (48 blocks).");
+            return;
+        }
+        if (!this.lookThrough(v, target)) {
+            this.msg(v, "Camera is not available.");
+            return;
+        }
+        BukkitTask timeout = Bukkit.getScheduler().runTaskLater(this, () -> this.stopCam(vid), 200L);
+        this.cams.put(vid, new Cam(target.getUniqueId(), timeout));
+        this.msg(v, "Camera on for 10 seconds. SNEAK to exit.");
     }
 
     private void stopCam(UUID viewer) {
         Cam cam = this.cams.remove(viewer);
-        Player v = Bukkit.getPlayer((UUID)viewer);
-        if (cam == null || v == null) {
+        if (cam == null) {
             return;
         }
-        v.setSpectatorTarget(null);
-        v.teleport(cam.from());
-        v.setGameMode(cam.mode());
+        cam.timeout().cancel();
+        Player v = Bukkit.getPlayer(viewer);
+        if (v != null) {
+            this.lookThrough(v, v);
+        }
     }
 
     private void stopWatching(UUID target) {
@@ -383,10 +505,9 @@ VoicechatPlugin {
     }
 
     @EventHandler
-    public void unspectate(PlayerStopSpectatingEntityEvent e) {
-        UUID id = e.getPlayer().getUniqueId();
-        if (this.cams.containsKey(id)) {
-            Bukkit.getScheduler().runTask((Plugin)this, () -> this.stopCam(id));
+    public void sneak(PlayerToggleSneakEvent e) {
+        if (e.isSneaking()) {
+            this.stopCam(e.getPlayer().getUniqueId());
         }
     }
 
@@ -396,11 +517,13 @@ VoicechatPlugin {
         if (entity instanceof Player) {
             Player p = (Player)entity;
             this.hurt.put(p.getUniqueId(), System.currentTimeMillis());
+            this.stopCam(p.getUniqueId());
         }
     }
 
     @EventHandler
     public void death(PlayerDeathEvent e) {
+        this.stopCam(e.getEntity().getUniqueId());
         this.stopWatching(e.getEntity().getUniqueId());
     }
 
@@ -429,6 +552,8 @@ VoicechatPlugin {
     static class Menu
     implements InventoryHolder {
         Inventory inv;
+        int screen;
+        int page;
         final Map<Integer, UUID> heads = new HashMap<Integer, UUID>();
 
         Menu() {
@@ -439,6 +564,6 @@ VoicechatPlugin {
         }
     }
 
-    record Cam(UUID target, Location from, GameMode mode) {
+    record Cam(UUID target, BukkitTask timeout) {
     }
 }
