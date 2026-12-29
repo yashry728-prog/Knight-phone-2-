@@ -25,6 +25,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.SoundCategory;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.key.Key;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.command.Command;
@@ -64,6 +65,8 @@ VoicechatPlugin {
 
     private final Map<UUID, BukkitTask> rings = new HashMap<UUID, BukkitTask>();
 
+    private final Map<UUID, BossBar> bars = new HashMap<UUID, BossBar>();
+
     private static NamespacedKey model(String n) {
         return new NamespacedKey("knightphone", n);
     }
@@ -72,6 +75,11 @@ VoicechatPlugin {
         UUID id = target.getUniqueId();
         stopRing(id);
         int[] times = {0};
+        Player from = Bukkit.getPlayer(caller);
+        String name = from == null ? "?" : from.getName();
+        BossBar bar = BossBar.bossBar(Component.text("\u00a7a" + name + " is calling  \u00a7fPress ").append(Component.keybind("key.quickActions")).append(Component.text(" to answer")), 1.0f, BossBar.Color.GREEN, BossBar.Overlay.PROGRESS);
+        bars.put(id, bar);
+        target.showBossBar(bar);
         rings.put(id, Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (times[0]++ >= 15) {
                 ringing.remove(id, caller);
@@ -86,6 +94,8 @@ VoicechatPlugin {
         BukkitTask t = rings.remove(id);
         if (t != null) t.cancel();
         Player p = Bukkit.getPlayer(id);
+        BossBar bar = bars.remove(id);
+        if (bar != null && p != null) p.hideBossBar(bar);
         if (p != null) p.stopSound("knightphone:ring");
     }
 
@@ -278,7 +288,6 @@ VoicechatPlugin {
         this.ringing.put(id, p.getUniqueId());
         this.msg(p, "Calling " + o.getName() + "...");
         this.startRing(o, p.getUniqueId());
-        this.ask(o, p.getName() + " is calling you.", "/phone accept", "/phone deny");
     }
 
     private void ask(Player p, String text, String yes, String no) {
