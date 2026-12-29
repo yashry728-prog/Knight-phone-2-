@@ -1,0 +1,10 @@
+countdown: 10
+restart:
+  title: "&c&lServer Will Restart"
+  subtitle: "&fSee U Soon"
+update:
+  title: "&a&lServer Will Update"
+  subtitle: "&fSee U Soon"
+bug:
+  title: "&e&lServer Maintenance"
+  subtitle: "&fFixing a bug, See U Soon"

@@ -1,0 +1,14 @@
+name: KnightAdmin
+version: '1.0'
+main: net.knightffa.admin.KnightAdmin
+api-version: '1.21'
+commands:
+  restart:
+    description: Restart message and shutdown
+  update:
+    description: Update message and shutdown
+  bug:
+    description: Maintenance message and shutdown
+permissions:
+  knightadmin.use:
+    default: op
