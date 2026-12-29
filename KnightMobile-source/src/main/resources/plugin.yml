@@ -1,0 +1,11 @@
+name: KnightMobile
+version: '1.0'
+main: net.knightffa.mobile.Phone
+api-version: '1.21'
+softdepend: [voicechat]
+commands:
+  phone:
+    description: Knight phone
+permissions:
+  phone.give:
+    default: op
